@@ -298,6 +298,7 @@ export type {
   StacSearchItem,
   MeasureControlOptions,
   MeasureControlState,
+  MeasureGeometryCalculator,
   MeasureEvent,
   MeasureEventHandler,
   MeasureMode,
