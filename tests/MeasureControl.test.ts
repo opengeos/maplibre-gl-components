@@ -723,5 +723,50 @@ describe("MeasureControl", () => {
         .coordinates[0];
       expect(ring[0][1]).toBeCloseTo(0.2, 6);
     });
+
+    it("skips custom area callback until a polygon has at least three vertices", () => {
+      const area = vi.fn(() => 42_000);
+      const { control, ctx } = mountExpanded({
+        defaultMode: "area",
+        calculator: { distance: () => 0, area },
+      });
+
+      clickAt(ctx, 0, 0);
+      clickAt(ctx, 1, 0);
+      expect(area).not.toHaveBeenCalled();
+
+      // Recomputing with an incomplete drawing also skips the area callback.
+      control.setCalculator({ distance: () => 0, area });
+      expect(area).not.toHaveBeenCalled();
+
+      clickAt(ctx, 1, 1);
+      expect(area).toHaveBeenCalledTimes(1);
+    });
+
+    it("clears a visible live cursor preview when switching calculators or radius", () => {
+      const { control, ctx } = mountExpanded();
+      clickAt(ctx, 0, 0);
+      ctx.fire("mousemove", {
+        lngLat: { lng: 1, lat: 0 },
+        point: { x: 10, y: 20 },
+      });
+      expect(
+        document.querySelector(".maplibre-gl-measure-live"),
+      ).not.toBeNull();
+
+      control.setCalculator({ distance: () => 500, area: () => 0 });
+      expect(document.querySelector(".maplibre-gl-measure-live")).toBeNull();
+
+      ctx.fire("mousemove", {
+        lngLat: { lng: 1, lat: 0 },
+        point: { x: 10, y: 20 },
+      });
+      expect(
+        document.querySelector(".maplibre-gl-measure-live"),
+      ).not.toBeNull();
+
+      control.setRadius(MARS_RADIUS_METERS);
+      expect(document.querySelector(".maplibre-gl-measure-live")).toBeNull();
+    });
   });
 });

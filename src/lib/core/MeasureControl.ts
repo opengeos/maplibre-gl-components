@@ -1644,6 +1644,7 @@ export class MeasureControl implements IControl {
     if (!isUsableRadius(radius)) return this;
     if (radius === this._options.radius) return this;
     this._options.radius = radius;
+    this._removeLivePreview();
     this._recomputeMeasurements();
     this._updateMapGeometry();
     // Anything that cached a value derived from a measurement (a host's own
@@ -1672,6 +1673,7 @@ export class MeasureControl implements IControl {
   setCalculator(calculator: MeasureGeometryCalculator | undefined): this {
     if (calculator === this._calculator) return this;
     this._calculator = calculator;
+    this._removeLivePreview();
     this._recomputeMeasurements();
     this._updateMapGeometry();
     this._emit("calculatorchange");
@@ -1685,6 +1687,7 @@ export class MeasureControl implements IControl {
   }
 
   private _area(points: MeasurePoint[]): number {
+    if (points.length < 3) return 0;
     return this._calculator
       ? this._calculator.area(points)
       : calculatePolygonArea(points, this._options.radius);
