@@ -3,6 +3,7 @@ import {
   EARTH_RADIUS_METERS,
   MeasureControl,
 } from "../src/lib/core/MeasureControl";
+import type { MeasureGeometryCalculator } from "../src/lib/core/types";
 
 /** Mars' mean radius, the stand-in for "some other body" in these tests. */
 const MARS_RADIUS_METERS = 3389500;
@@ -561,6 +562,166 @@ describe("MeasureControl", () => {
       expect(ctx.handlerCount("style.load")).toBe(1);
       control.onRemove();
       expect(ctx.handlerCount("style.load")).toBe(0);
+    });
+  });
+
+  describe("custom geometry calculator", () => {
+    it("defaults to undefined", () => {
+      const { control } = mountExpanded();
+      expect(control.getCalculator()).toBeUndefined();
+    });
+
+    it("uses custom distance and area calculators", () => {
+      const calculator: MeasureGeometryCalculator = {
+        distance: vi.fn(() => 12_345),
+        area: vi.fn(() => 98_765_432),
+      };
+
+      const line = mountExpanded({ calculator });
+      expect(line.control.getCalculator()).toBe(calculator);
+      clickAt(line.ctx, 0, 0);
+      clickAt(line.ctx, 1, 0);
+      clickAt(line.ctx, 2, 0);
+      finish(line.ctx, 2, 0);
+      expect(line.control.getMeasurements()[0].distance).toBe(24_690);
+      expect(line.control.getMeasurements()[0].segments).toEqual([
+        12_345, 12_345,
+      ]);
+
+      const poly = mountExpanded({ defaultMode: "area", calculator });
+      clickAt(poly.ctx, 0, 0);
+      clickAt(poly.ctx, 1, 0);
+      clickAt(poly.ctx, 1, 1);
+      finish(poly.ctx, 1, 1);
+      expect(poly.control.getMeasurements()[0].area).toBe(98_765_432);
+    });
+
+    it("uses custom destination, bearing, and circleArea for circles, live preview, and exact segments", () => {
+      const destination = vi.fn(
+        (start, distanceMeters: number, bearingDegrees: number) => ({
+          lng:
+            start.lng +
+            (distanceMeters / 100_000) *
+              Math.sin((bearingDegrees * Math.PI) / 180),
+          lat:
+            start.lat +
+            (distanceMeters / 100_000) *
+              Math.cos((bearingDegrees * Math.PI) / 180),
+        }),
+      );
+      const calculator: MeasureGeometryCalculator = {
+        distance: vi.fn(() => 5_000),
+        area: vi.fn(() => 0),
+        bearing: vi.fn(() => 123.4),
+        destination,
+        circleArea: vi.fn(() => 77_000_000),
+      };
+
+      // Live preview uses custom distance and bearing in distance mode.
+      const line = mountExpanded({ calculator });
+      clickAt(line.ctx, 0, 0);
+      line.ctx.fire("mousemove", {
+        lngLat: { lng: 1, lat: 1 },
+        point: { x: 10, y: 20 },
+      });
+      const preview = document.querySelector(".maplibre-gl-measure-live");
+      expect(preview?.textContent).toContain("5.00 Kilometers");
+      expect(preview?.textContent).toContain("123.4°");
+
+      // Exact-segment input uses custom destination.
+      const lengthInput = line.container.querySelector(
+        ".precision-length",
+      ) as HTMLInputElement;
+      const bearingInput = line.container.querySelector(
+        ".precision-bearing",
+      ) as HTMLInputElement;
+      lengthInput.value = "10";
+      bearingInput.value = "90";
+      line.container
+        .querySelector(".measure-precision")!
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      expect(destination).toHaveBeenCalledWith({ lng: 0, lat: 0 }, 10_000, 90);
+      expect(line.control.getState().currentPoints[1].lng).toBeCloseTo(0.1, 6);
+
+      // Circle mode uses custom distance, circleArea, and destination for the ring.
+      destination.mockClear();
+      const circle = mountExpanded({ defaultMode: "circle", calculator });
+      clickAt(circle.ctx, 10, 20);
+      clickAt(circle.ctx, 10.1, 20);
+      finish(circle.ctx, 10.1, 20);
+      const saved = circle.control.getMeasurements()[0];
+      expect(saved.radius).toBe(5_000);
+      expect(saved.area).toBe(77_000_000);
+      expect(destination).toHaveBeenCalled();
+      const ring = (circle.ctx.data?.features[0].geometry as GeoJSON.Polygon)
+        .coordinates[0];
+      expect(ring).toHaveLength(65);
+      // North vertex (bearing 0) comes from our custom destination formula.
+      expect(ring[0][0]).toBeCloseTo(10, 6);
+      expect(ring[0][1]).toBeCloseTo(20.05, 6);
+    });
+
+    it("recomputes saved measurements, redraws geometry, emits calculatorchange, and falls back when cleared", () => {
+      const { control, ctx, container } = mountExpanded();
+      clickAt(ctx, 0, 0);
+      clickAt(ctx, 1, 0);
+      finish(ctx, 1, 0);
+      const sphericalDistance = control.getMeasurements()[0].distance!;
+
+      const seen: string[] = [];
+      control.on("calculatorchange", (event) => seen.push(event.type));
+
+      const calcA: MeasureGeometryCalculator = {
+        distance: () => 200_000,
+        area: () => 0,
+      };
+      control.setCalculator(calcA);
+      expect(seen).toEqual(["calculatorchange"]);
+      expect(control.getMeasurements()[0].distance).toBe(200_000);
+      expect(control.getMeasurements()[0].segments).toEqual([200_000]);
+      expect(totalNumber(container)).toBeCloseTo(200, 2);
+
+      // Setting the same calculator instance again is a no-op.
+      control.setCalculator(calcA);
+      expect(seen).toEqual(["calculatorchange"]);
+
+      // Clearing restores spherical Haversine using the configured radius.
+      control.setCalculator(undefined);
+      expect(seen).toEqual(["calculatorchange", "calculatorchange"]);
+      expect(control.getCalculator()).toBeUndefined();
+      expect(control.getMeasurements()[0].distance).toBeCloseTo(
+        sphericalDistance,
+        6,
+      );
+    });
+
+    it("redraws circle geometry when setCalculator changes destination", () => {
+      const { control, ctx } = mountExpanded({ defaultMode: "circle" });
+      clickAt(ctx, 0, 0);
+      clickAt(ctx, 0, 0.1);
+      finish(ctx, 0, 0.1);
+
+      const calc: MeasureGeometryCalculator = {
+        distance: () => 10_000,
+        area: () => 0,
+        destination: (start, distanceMeters, bearingDegrees) => ({
+          lng:
+            start.lng +
+            (distanceMeters / 50_000) *
+              Math.sin((bearingDegrees * Math.PI) / 180),
+          lat:
+            start.lat +
+            (distanceMeters / 50_000) *
+              Math.cos((bearingDegrees * Math.PI) / 180),
+        }),
+      };
+      control.setCalculator(calc);
+
+      const ring = (ctx.data?.features[0].geometry as GeoJSON.Polygon)
+        .coordinates[0];
+      expect(ring[0][1]).toBeCloseTo(0.2, 6);
     });
   });
 });

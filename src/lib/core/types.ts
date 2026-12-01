@@ -2965,6 +2965,42 @@ export type AreaUnit =
 export type MeasureMode = "distance" | "area" | "circle";
 
 /**
+ * Custom geometry calculator for MeasureControl, allowing hosts to supply
+ * ellipsoidal geodesy (for example via GeographicLib) instead of the built-in
+ * spherical approximation.
+ *
+ * Points use `{ lng, lat }` in degrees. Distances are in meters, areas in
+ * square meters, and bearings in degrees clockwise from true north.
+ */
+export interface MeasureGeometryCalculator {
+  /** Surface distance between two points in meters. */
+  distance: (from: MeasurePoint, to: MeasurePoint) => number;
+  /** Surface area of a polygon ring (unclosed or closed) in square meters. */
+  area: (points: MeasurePoint[]) => number;
+  /**
+   * Optional initial forward azimuth from `from` to `to` in degrees clockwise
+   * from true north. Falls back to the spherical bearing when omitted.
+   */
+  bearing?: (from: MeasurePoint, to: MeasurePoint) => number;
+  /**
+   * Optional destination point reached by traveling `distanceMeters` from
+   * `start` along `bearingDegrees` (clockwise from true north). Used for
+   * circle polygons and exact-segment entry. Falls back to the spherical
+   * destination when omitted.
+   */
+  destination?: (
+    start: MeasurePoint,
+    distanceMeters: number,
+    bearingDegrees: number,
+  ) => MeasurePoint;
+  /**
+   * Optional area of a geodesic circle in square meters given its center and
+   * radius in meters. Falls back to `Math.PI * radiusMeters ** 2` when omitted.
+   */
+  circleArea?: (center: MeasurePoint, radiusMeters: number) => number;
+}
+
+/**
  * Options for configuring the MeasureControl.
  */
 export interface MeasureControlOptions {
@@ -3033,6 +3069,14 @@ export interface MeasureControlOptions {
    * the control is on the map.
    */
   radius?: number;
+  /**
+   * Optional custom geometry calculator (for example, ellipsoidal geodesy on
+   * WGS 84 or a planetary ellipsoid). When provided, its methods replace the
+   * built-in spherical Haversine, spherical-excess, bearing, and destination
+   * formulas; omitted optional methods fall back to the spherical defaults
+   * using `radius`.
+   */
+  calculator?: MeasureGeometryCalculator;
 }
 
 /**
@@ -3099,6 +3143,7 @@ export type MeasureEvent =
   | "modechange"
   | "unitchange"
   | "radiuschange"
+  | "calculatorchange"
   | "drawstart"
   | "drawupdate"
   | "drawend"

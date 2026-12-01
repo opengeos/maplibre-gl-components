@@ -1324,6 +1324,25 @@ map.addControl(measure, "top-right");
 measure.setRadius(1737400); // switch to the Moon
 ```
 
+For ellipsoidal measurements (for example WGS 84 or a planetary ellipsoid via
+GeographicLib), pass a custom `calculator` (`MeasureGeometryCalculator`) or
+swap it dynamically with `setCalculator()`:
+
+```typescript
+const measure = new MeasureControl({
+  calculator: {
+    distance: (from, to) => myEllipsoidDistance(from, to),
+    area: (points) => myEllipsoidArea(points),
+    bearing: (from, to) => myEllipsoidBearing(from, to),
+    destination: (start, distanceMeters, bearingDegrees) =>
+      myEllipsoidDestination(start, distanceMeters, bearingDegrees),
+  },
+});
+
+measure.setCalculator(marsCalculator); // recomputes saved measurements and emits 'calculatorchange'
+measure.setCalculator(undefined); // fall back to spherical math using radius
+```
+
 See the [measure-control example](./examples/measure-control/) for a complete working example.
 
 The control re-adds its source and layers, with the geometry measured so far,

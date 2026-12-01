@@ -11,6 +11,7 @@ import type {
 import type {
   MeasureControlOptions,
   MeasureControlState,
+  MeasureGeometryCalculator,
   MeasureEvent,
   MeasureEventHandler,
   MeasureMode,
@@ -42,10 +43,14 @@ function isUsableRadius(radius: unknown): radius is number {
   return typeof radius === "number" && Number.isFinite(radius) && radius > 0;
 }
 
+type ResolvedMeasureOptions = Required<
+  Omit<MeasureControlOptions, "calculator">
+>;
+
 /**
  * Default options for the MeasureControl.
  */
-const DEFAULT_OPTIONS: Required<MeasureControlOptions> = {
+const DEFAULT_OPTIONS: ResolvedMeasureOptions = {
   position: "top-right",
   className: "",
   visible: true,
@@ -222,10 +227,14 @@ export function destinationPoint(
 function circlePoints(
   center: MeasurePoint,
   radiusMeters: number,
-  radius: number,
+  resolveDestination: (
+    start: MeasurePoint,
+    distanceMeters: number,
+    bearingDegrees: number,
+  ) => MeasurePoint,
 ): MeasurePoint[] {
   return Array.from({ length: 64 }, (_, index) =>
-    destinationPoint(center, radiusMeters, (index * 360) / 64, radius),
+    resolveDestination(center, radiusMeters, (index * 360) / 64),
   );
 }
 
@@ -249,7 +258,8 @@ export class MeasureControl implements IControl {
   private _container?: HTMLElement;
   private _button?: HTMLButtonElement;
   private _panel?: HTMLElement;
-  private _options: Required<MeasureControlOptions>;
+  private _options: ResolvedMeasureOptions;
+  private _calculator?: MeasureGeometryCalculator;
   private _state: MeasureControlState;
   private _eventHandlers: Map<MeasureEvent, Set<MeasureEventHandler>> =
     new Map();
@@ -285,7 +295,9 @@ export class MeasureControl implements IControl {
    * Creates a new MeasureControl instance.
    */
   constructor(options?: MeasureControlOptions) {
-    this._options = { ...DEFAULT_OPTIONS, ...options };
+    const { calculator, ...rest } = options ?? {};
+    this._options = { ...DEFAULT_OPTIONS, ...rest };
+    this._calculator = calculator;
     // Normalize up front so an unusable radius cannot reach the maths;
     // setRadius applies the same rule to every later change.
     if (!isUsableRadius(this._options.radius)) {
@@ -1001,7 +1013,10 @@ export class MeasureControl implements IControl {
       measurement.distance = this._state.currentValue;
     } else if (this._state.mode === "circle") {
       measurement.radius = this._state.currentValue;
-      measurement.area = Math.PI * this._state.currentValue ** 2;
+      measurement.area = this._circleArea(
+        this._state.currentPoints[0],
+        this._state.currentValue,
+      );
     } else {
       measurement.area = this._state.currentValue;
     }
@@ -1098,11 +1113,7 @@ export class MeasureControl implements IControl {
       const segments: number[] = [];
 
       for (let i = 1; i < points.length; i++) {
-        const dist = haversineDistance(
-          points[i - 1],
-          points[i],
-          this._options.radius,
-        );
+        const dist = this._distance(points[i - 1], points[i]);
         segments.push(dist);
         total += dist;
       }
@@ -1111,16 +1122,11 @@ export class MeasureControl implements IControl {
       this._state.currentSegments = segments;
     } else if (this._state.mode === "circle") {
       this._state.currentValue =
-        points.length >= 2
-          ? haversineDistance(points[0], points[1], this._options.radius)
-          : 0;
+        points.length >= 2 ? this._distance(points[0], points[1]) : 0;
       this._state.currentSegments = [];
     } else {
       // Calculate area
-      this._state.currentValue = calculatePolygonArea(
-        points,
-        this._options.radius,
-      );
+      this._state.currentValue = this._area(points);
     }
 
     this._updateResult();
@@ -1218,12 +1224,7 @@ export class MeasureControl implements IControl {
       displayedLength / DISTANCE_UNITS[this._state.distanceUnit].factor;
     const start =
       this._state.currentPoints[this._state.currentPoints.length - 1];
-    const point = destinationPoint(
-      start,
-      meters,
-      bearing,
-      this._options.radius,
-    );
+    const point = this._destination(start, meters, bearing);
     this._state.currentPoints.push(point);
     this._addMarker(point);
     this._updateMeasurement();
@@ -1242,15 +1243,16 @@ export class MeasureControl implements IControl {
     }
     const last = points[points.length - 1];
     const previous = points[points.length - 2];
-    const segment = haversineDistance(previous, last, this._options.radius);
+    const segment = this._distance(previous, last);
     const factor = DISTANCE_UNITS[this._state.distanceUnit].factor;
     const unit = DISTANCE_UNITS[this._state.distanceUnit].label;
-    const bearing = bearingBetween(previous, last);
+    const bearing = this._bearing(previous, last);
     if (this._state.mode === "circle") {
       const areaFactor = AREA_UNITS[this._state.areaUnit].factor;
+      const area = this._circleArea(previous, segment);
       this._livePreviewEl.textContent =
         `Radius ${(segment * factor).toFixed(this._options.precision)} ${unit} · ` +
-        `Area ${(Math.PI * segment ** 2 * areaFactor).toFixed(this._options.precision)} ${AREA_UNITS[this._state.areaUnit].label}`;
+        `Area ${(area * areaFactor).toFixed(this._options.precision)} ${AREA_UNITS[this._state.areaUnit].label}`;
     } else {
       const committed = this._state.currentValue;
       this._livePreviewEl.textContent =
@@ -1294,9 +1296,9 @@ export class MeasureControl implements IControl {
       } else if (m.mode === "circle" && m.points.length >= 2) {
         const coords = circlePoints(
           m.points[0],
-          m.radius ??
-            haversineDistance(m.points[0], m.points[1], this._options.radius),
-          this._options.radius,
+          m.radius ?? this._distance(m.points[0], m.points[1]),
+          (start, distanceMeters, bearingDegrees) =>
+            this._destination(start, distanceMeters, bearingDegrees),
         ).map((p) => [p.lng, p.lat]);
         coords.push(coords[0]);
         features.push({
@@ -1333,8 +1335,9 @@ export class MeasureControl implements IControl {
       } else if (this._state.mode === "circle") {
         const circle = circlePoints(
           drawPoints[0],
-          haversineDistance(drawPoints[0], drawPoints[1], this._options.radius),
-          this._options.radius,
+          this._distance(drawPoints[0], drawPoints[1]),
+          (start, distanceMeters, bearingDegrees) =>
+            this._destination(start, distanceMeters, bearingDegrees),
         ).map((p) => [p.lng, p.lat]);
         circle.push(circle[0]);
         features.push({
@@ -1642,6 +1645,7 @@ export class MeasureControl implements IControl {
     if (radius === this._options.radius) return this;
     this._options.radius = radius;
     this._recomputeMeasurements();
+    this._updateMapGeometry();
     // Anything that cached a value derived from a measurement (a host's own
     // panel section, a saved report) has just gone stale by the same ratio.
     this._emit("radiuschange");
@@ -1649,8 +1653,73 @@ export class MeasureControl implements IControl {
   }
 
   /**
+   * Get the custom geometry calculator, or `undefined` when using the built-in
+   * spherical formulas.
+   */
+  getCalculator(): MeasureGeometryCalculator | undefined {
+    return this._calculator;
+  }
+
+  /**
+   * Set or clear the custom geometry calculator (for example, ellipsoidal
+   * geodesy on WGS 84 or another planetary ellipsoid).
+   *
+   * Recomputes every stored measurement and any drawing in progress, redraws
+   * geometry on the map (so circle rings match the new calculator), and emits
+   * `calculatorchange`. Pass `undefined` to restore the built-in spherical
+   * calculations using the configured `radius`.
+   */
+  setCalculator(calculator: MeasureGeometryCalculator | undefined): this {
+    if (calculator === this._calculator) return this;
+    this._calculator = calculator;
+    this._recomputeMeasurements();
+    this._updateMapGeometry();
+    this._emit("calculatorchange");
+    return this;
+  }
+
+  private _distance(from: MeasurePoint, to: MeasurePoint): number {
+    return this._calculator
+      ? this._calculator.distance(from, to)
+      : haversineDistance(from, to, this._options.radius);
+  }
+
+  private _area(points: MeasurePoint[]): number {
+    return this._calculator
+      ? this._calculator.area(points)
+      : calculatePolygonArea(points, this._options.radius);
+  }
+
+  private _bearing(from: MeasurePoint, to: MeasurePoint): number {
+    return this._calculator?.bearing
+      ? this._calculator.bearing(from, to)
+      : bearingBetween(from, to);
+  }
+
+  private _destination(
+    start: MeasurePoint,
+    distanceMeters: number,
+    bearingDegrees: number,
+  ): MeasurePoint {
+    return this._calculator?.destination
+      ? this._calculator.destination(start, distanceMeters, bearingDegrees)
+      : destinationPoint(
+          start,
+          distanceMeters,
+          bearingDegrees,
+          this._options.radius,
+        );
+  }
+
+  private _circleArea(center: MeasurePoint, radiusMeters: number): number {
+    return this._calculator?.circleArea
+      ? this._calculator.circleArea(center, radiusMeters)
+      : Math.PI * radiusMeters ** 2;
+  }
+
+  /**
    * Recompute every stored measurement, plus the drawing in progress, against
-   * the current radius and refresh the panel.
+   * the current radius or custom calculator and refresh the panel.
    */
   private _recomputeMeasurements(): void {
     for (const measurement of this._state.measurements) {
@@ -1658,11 +1727,7 @@ export class MeasureControl implements IControl {
         const segments: number[] = [];
         for (let i = 1; i < measurement.points.length; i++) {
           segments.push(
-            haversineDistance(
-              measurement.points[i - 1],
-              measurement.points[i],
-              this._options.radius,
-            ),
+            this._distance(measurement.points[i - 1], measurement.points[i]),
           );
         }
         measurement.segments = segments;
@@ -1671,17 +1736,16 @@ export class MeasureControl implements IControl {
         measurement.mode === "circle" &&
         measurement.points.length >= 2
       ) {
-        measurement.radius = haversineDistance(
+        measurement.radius = this._distance(
           measurement.points[0],
           measurement.points[1],
-          this._options.radius,
         );
-        measurement.area = Math.PI * measurement.radius ** 2;
+        measurement.area = this._circleArea(
+          measurement.points[0],
+          measurement.radius,
+        );
       } else {
-        measurement.area = calculatePolygonArea(
-          measurement.points,
-          this._options.radius,
-        );
+        measurement.area = this._area(measurement.points);
       }
     }
     // Re-derives the in-progress value and calls _updateResult() for us.
