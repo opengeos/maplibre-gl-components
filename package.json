@@ -1,6 +1,6 @@
 {
   "name": "maplibre-gl-components",
-  "version": "0.33.0",
+  "version": "0.33.1",
   "description": "Legend, colorbar, and HTML control components for MapLibre GL JS maps",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -169,7 +169,7 @@
     "maplibre-gl-planetary-computer": ">=0.2.2",
     "maplibre-gl-splat": ">=0.2.9",
     "maplibre-gl-streetview": ">=0.4.0",
-    "maplibre-gl-swipe": ">=0.7.1",
+    "maplibre-gl-swipe": ">=0.14.1",
     "maplibre-gl-usgs-lidar": ">=0.7.3",
     "pmtiles": ">=4.4.1"
   }

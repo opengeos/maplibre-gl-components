@@ -82,6 +82,7 @@ export default defineConfig({
         // LidarControl resize handle in >=0.16) still gets the old bundled UI.
         'maplibre-gl-lidar',
         'maplibre-gl-usgs-lidar',
+        'maplibre-gl-swipe',
         // Same reasoning for Geoman, which reaches this build only through
         // maplibre-gl-geo-editor (where it is already a peer dependency, so
         // consumers resolve their own copy). Inlining it here also baked its
