@@ -216,34 +216,32 @@
   }
 }
 
-/* Dark mode */
+/* Keep ControlGrid and its icon buttons uniformly light in dark mode so all
+   controls match MapLibre's built-in controls and LayerControl. */
 @media (prefers-color-scheme: dark) {
   .maplibre-gl-control-grid {
-    background: rgba(40, 40, 40, 0.9);
-    color: #e0e0e0;
+    background: rgba(255, 255, 255, 0.9);
+    color: #1a1a1a;
   }
 
-  .maplibre-gl-control-grid input[type="number"] {
-    border-color: rgba(255, 255, 255, 0.2);
-    background: rgba(255, 255, 255, 0.1);
-    color: #e0e0e0;
+  .maplibre-gl-control-grid-title,
+  .maplibre-gl-control-grid-toggle,
+  .maplibre-gl-control-grid-wrench {
+    color: #1a1a1a;
   }
 
   .maplibre-gl-control-grid-toggle:hover,
   .maplibre-gl-control-grid-wrench:hover {
-    color: #58a6ff;
+    color: #0078d7;
   }
 
-  .maplibre-gl-control-grid-wrench {
-    color: #e8e8e8;
+  .maplibre-gl-control-grid input[type="number"] {
+    border-color: rgba(0, 0, 0, 0.2);
+    background: rgba(255, 255, 255, 0.9);
+    color: #1a1a1a;
   }
 
-  .maplibre-gl-control-grid-title,
-  .maplibre-gl-control-grid-toggle {
-    color: #e8e8e8;
-  }
-
-  /* Fix only the four built-in icon buttons with inconsistent dark-mode styling */
+  /* Keep built-in MapLibre icon buttons light */
   .maplibre-gl-control-grid .maplibregl-ctrl button.maplibregl-ctrl-globe,
   .maplibre-gl-control-grid .maplibregl-ctrl button.maplibregl-ctrl-fullscreen,
   .maplibre-gl-control-grid .maplibregl-ctrl button.maplibregl-ctrl-compass,
@@ -272,7 +270,62 @@
     filter: none;
   }
 
+  /* Keep plugin icon buttons inside the grid uniformly light */
+  .maplibre-gl-control-grid .maplibre-gl-control-grid-content .maplibre-gl-view-state {
+    --vs-surface-bg: #fff;
+    --vs-text: #1a1a1a;
+  }
+
+  .maplibre-gl-control-grid .maplibre-gl-control-grid-content .maplibre-gl-measure-control {
+    --ms-button-bg: #fff;
+    --ms-button-text: #1a1a1a;
+    --ms-hover-bg: rgba(0, 0, 0, 0.05);
+  }
+
+  .maplibre-gl-control-grid .maplibre-gl-control-grid-content .maplibre-gl-bookmark-control {
+    --bm-button-bg: #fff;
+    --bm-button-text: #1a1a1a;
+    --bm-hover-bg: rgba(0, 0, 0, 0.05);
+  }
+
+  .maplibre-gl-control-grid
+    .maplibre-gl-control-grid-content
+    .maplibre-gl-print-control:not(.maplibre-gl-print-control--dark) {
+    --print-button-bg: #fff;
+    --print-button-text: #1a1a1a;
+    --print-hover-bg: rgba(0, 0, 0, 0.05);
+  }
+
+  .maplibre-gl-control-grid .maplibre-gl-control-grid-content .maplibre-gl-minimap-control {
+    --mm-button-bg: #fff;
+    --mm-button-hover-bg: #f0f0f0;
+    --mm-button-text: #1a1a1a;
+    --mm-button-ring: rgba(0, 0, 0, 0.1);
+  }
+
+  .maplibre-gl-control-grid .maplibre-gl-control-grid-content .swipe-control {
+    --swipe-bg: #fff;
+    --swipe-fg: #1a1a1a;
+    --swipe-hover: rgba(0, 0, 0, 0.05);
+  }
+
+  .maplibre-gl-control-grid .maplibre-gl-control-grid-content .lidar-control {
+    --lidar-bg: #fff;
+    --lidar-text: #1a1a1a;
+    --lidar-text-strong: #1a1a1a;
+    --lidar-toggle-hover: rgba(0, 0, 0, 0.05);
+  }
+
+  .maplibre-gl-control-grid .maplibre-gl-control-grid-content .maplibre-gl-search {
+    background: rgba(255, 255, 255, 0.95);
+    color: #1a1a1a;
+  }
+
+  .maplibre-gl-control-grid .maplibre-gl-control-grid-content .maplibre-gl-search-toggle {
+    color: #333 !important;
+  }
+
   .maplibre-gl-control-grid-placeholder--active {
-    outline-color: #58a6ff;
+    outline-color: #0078d7;
   }
 }
