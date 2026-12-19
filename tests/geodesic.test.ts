@@ -1,0 +1,116 @@
+import { describe, it, expect } from "vitest";
+import { greatCirclePath } from "../src/lib/utils/geodesic";
+
+const R = 6371008.8;
+
+function haversine(a: [number, number], b: [number, number]): number {
+  const rad = Math.PI / 180;
+  const dLat = (b[1] - a[1]) * rad;
+  const dLng = (b[0] - a[0]) * rad;
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+describe("greatCirclePath", () => {
+  const london: [number, number] = [-0.1276, 51.5072];
+  const newYork: [number, number] = [-74.006, 40.7128];
+
+  it("densifies London to New York along the great circle", () => {
+    const path = greatCirclePath([london, newYork], 10000);
+    expect(path[0]).toEqual(london);
+    expect(path[path.length - 1]).toEqual(newYork);
+    for (let i = 1; i < path.length; i++) {
+      expect(haversine(path[i - 1], path[i])).toBeLessThan(10000);
+    }
+    // Great-circle midpoint (computed independently).
+    const rad = Math.PI / 180;
+    const v = (p: [number, number]) => [
+      Math.cos(p[1] * rad) * Math.cos(p[0] * rad),
+      Math.cos(p[1] * rad) * Math.sin(p[0] * rad),
+      Math.sin(p[1] * rad),
+    ];
+    const a = v(london);
+    const b = v(newYork);
+    const m = [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+    const mid: [number, number] = [
+      Math.atan2(m[1], m[0]) / rad,
+      Math.atan2(m[2], Math.hypot(m[0], m[1])) / rad,
+    ];
+    const half = path[Math.floor(path.length / 2)];
+    // Pick the vertex nearest the true midpoint.
+    const nearest = path.reduce((best, p) =>
+      haversine(p, mid) < haversine(best, mid) ? p : best,
+    );
+    expect(haversine(nearest, mid)).toBeLessThan(1000);
+    expect(half[1]).toBeGreaterThan(52);
+  });
+
+  it("leaves a short segment unchanged", () => {
+    const pts: [number, number][] = [
+      [0, 0],
+      [0.01, 0.01],
+    ];
+    expect(greatCirclePath(pts, 10000)).toEqual(pts);
+  });
+
+  it("keeps longitudes continuous across the antimeridian", () => {
+    const path = greatCirclePath(
+      [
+        [179, 10],
+        [-179, 10],
+      ],
+      10000,
+    );
+    expect(path.length).toBeGreaterThan(2);
+    for (let i = 1; i < path.length; i++) {
+      expect(Math.abs(path[i][0] - path[i - 1][0])).toBeLessThan(180);
+    }
+    expect(path[path.length - 1][0]).toBeCloseTo(181, 6);
+  });
+
+  it("does not produce NaN for duplicates or antipodal pairs", () => {
+    const dup = greatCirclePath(
+      [
+        [5, 5],
+        [5, 5],
+      ],
+      10000,
+    );
+    expect(dup).toEqual([
+      [5, 5],
+      [5, 5],
+    ]);
+    const anti = greatCirclePath(
+      [
+        [0, 0],
+        [180, 0],
+      ],
+      10000,
+    );
+    expect(anti.flat().every(Number.isFinite)).toBe(true);
+    expect(anti).toEqual([
+      [0, 0],
+      [180, 0],
+    ]);
+  });
+
+  it("returns short inputs as they are", () => {
+    expect(greatCirclePath([], 10000)).toEqual([]);
+    expect(greatCirclePath([[1, 2]], 10000)).toEqual([[1, 2]]);
+  });
+
+  it("gives exactly N sub-segments for a leg of N x 10 km", () => {
+    // Along the equator one degree is R * pi / 180 meters.
+    const deg = (10000 * 5) / ((R * Math.PI) / 180);
+    const path = greatCirclePath(
+      [
+        [0, 0],
+        [deg, 0],
+      ],
+      10000,
+    );
+    expect(path).toHaveLength(6);
+  });
+});
