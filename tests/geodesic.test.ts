@@ -146,13 +146,49 @@ describe("closePolarRing", () => {
   ])("closes a ring around a pole (%s)", (_name, lat, lngs, pole) => {
     const open = ringAt(lat, lngs);
     expect(Math.abs(open[open.length - 1][0] - open[0][0])).toBe(360);
+    const turn = open[open.length - 1][0] - open[0][0];
     const ring = closePolarRing(open);
-    expect(ring.slice(0, open.length)).toEqual(open);
-    expect(ring.slice(open.length)).toEqual([
-      [open[open.length - 1][0], pole],
-      [open[0][0], pole],
-      open[0],
+    expect(ring).toHaveLength(open.length + 3);
+    const [lng, top] = ring[0];
+    expect(Math.abs(top)).toBe(Math.max(...open.map((c) => Math.abs(c[1]))));
+    expect(ring.slice(-4)).toEqual([
+      [lng + turn, top],
+      [lng + turn, pole],
+      [lng, pole],
+      [lng, top],
     ]);
+  });
+
+  it.each([
+    [
+      [0, 70],
+      [-30, 75],
+      [30, 80],
+      [120, 70],
+      [-120, 70],
+    ],
+    [
+      [0, 70],
+      [-30, 72],
+      [100, 70],
+      [200, 70],
+      [300, 70],
+    ],
+  ])("does not let the seam cross a concave ring", (...pts) => {
+    const ring = closePolarRing(
+      greatCirclePath([...pts, pts[0]] as [number, number][]),
+    );
+    const outline = ring.slice(0, -3);
+    const [seamLng, seamLat] = ring[0];
+    for (const lng of [seamLng - 360, seamLng, seamLng + 360]) {
+      for (let i = 1; i < outline.length; i++) {
+        const [a, b] = [outline[i - 1], outline[i]];
+        if ((a[0] - lng) * (b[0] - lng) >= 0) continue;
+        const t = (lng - a[0]) / (b[0] - a[0]);
+        expect(a[1] + t * (b[1] - a[1])).toBeLessThanOrEqual(seamLat);
+      }
+    }
+    expect(ring[ring.length - 1]).toEqual(ring[0]);
   });
 
   it("returns an already closed ring as is", () => {

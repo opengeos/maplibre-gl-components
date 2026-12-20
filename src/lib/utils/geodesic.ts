@@ -107,16 +107,15 @@ export function greatCirclePath(
  * Close a ring from {@link greatCirclePath} that winds around a pole.
  *
  * Such a ring ends a whole turn away from where it starts, so it bounds no area
- * on a lon/lat plane. This extends it along the meridian of its first vertex to
- * the pole it encloses and back, which gives a closed ring covering the polar
- * cap. Of the two sides of the ring, the smaller one is covered. A ring that is
- * already closed is returned as is.
+ * on a lon/lat plane. This extends it along a meridian to the pole it encloses
+ * and back, which gives a closed ring covering the polar cap. The result starts
+ * at the point nearest that pole, because from any other point the meridian
+ * could cross the ring. Of the two sides of the ring, the smaller one is
+ * covered. A ring that is already closed is returned as is.
  */
 export function closePolarRing(ring: [number, number][]): [number, number][] {
   if (ring.length < 2) return ring;
-  const first = ring[0];
-  const end = ring[ring.length - 1];
-  const turn = end[0] - first[0];
+  const turn = ring[ring.length - 1][0] - ring[0][0];
   if (Math.abs(turn) < 180) return ring;
   // The integral of sin(lat) over longitude is positive when more than half of
   // the sphere lies south of the ring, so the north side is the smaller one.
@@ -126,5 +125,16 @@ export function closePolarRing(ring: [number, number][]): [number, number][] {
     sum += (ring[i][0] - ring[i - 1][0]) * Math.sin(midLat * toRad);
   }
   const pole = sum * Math.sign(turn) >= 0 ? 90 : -90;
-  return [...ring, [end[0], pole], [first[0], pole], [first[0], first[1]]];
+  let top = 0;
+  for (let i = 1; i < ring.length; i++) {
+    if (Math.abs(pole - ring[i][1]) < Math.abs(pole - ring[top][1])) top = i;
+  }
+  const [lng, lat] = ring[top];
+  return [
+    ...ring.slice(top),
+    ...ring.slice(1, top + 1).map((c): [number, number] => [c[0] + turn, c[1]]),
+    [lng + turn, pole],
+    [lng, pole],
+    [lng, lat],
+  ];
 }

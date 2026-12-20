@@ -1348,7 +1348,9 @@ Mercator shows as a rhumb line. Set `geodesicLines: true` to draw lines and
 polygon outlines as great circles instead (no sub-segment longer than 10 km; the
 spacing is fixed).
 This is display only: points, measurements and events are unchanged, and
-circle mode is unaffected.
+circle mode is unaffected. An area around a pole is drawn as two features: a
+polygon with `polarCap: true`, to fill only, and a line for its outline. Skip the
+`polarCap` polygon when stroking if you mirror the source in your own layers.
 
 ```typescript
 const measure = new MeasureControl({ geodesicLines: true });
