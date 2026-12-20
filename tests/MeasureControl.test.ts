@@ -769,4 +769,169 @@ describe("MeasureControl", () => {
       expect(document.querySelector(".maplibre-gl-measure-live")).toBeNull();
     });
   });
+
+  describe("geodesicLines", () => {
+    const london = { lng: -0.1276, lat: 51.5072 };
+    const newYork = { lng: -74.006, lat: 40.7128 };
+
+    function drawLine(
+      options?: ConstructorParameters<typeof MeasureControl>[0],
+    ) {
+      const m = mountExpanded({ distanceUnit: "kilometers", ...options });
+      clickAt(m.ctx, london.lng, london.lat);
+      clickAt(m.ctx, newYork.lng, newYork.lat);
+      finish(m.ctx, newYork.lng, newYork.lat);
+      return m;
+    }
+
+    function lineCoords(ctx: { data: GeoJSON.FeatureCollection | null }) {
+      const f = ctx.data?.features.find(
+        (x) => x.geometry.type === "LineString" && !x.properties?.current,
+      );
+      return (f?.geometry as GeoJSON.LineString).coordinates;
+    }
+
+    it("draws the plain clicked points when off", () => {
+      const { ctx } = drawLine();
+      expect(lineCoords(ctx)).toEqual([
+        [london.lng, london.lat],
+        [newYork.lng, newYork.lat],
+      ]);
+    });
+
+    it("draws a densified great circle when on, without changing the distance", () => {
+      const off = drawLine();
+      const on = drawLine({ geodesicLines: true });
+      const coords = lineCoords(on.ctx);
+      expect(coords.length).toBeGreaterThan(2);
+      expect(coords[0]).toEqual([london.lng, london.lat]);
+      expect(coords[coords.length - 1]).toEqual([newYork.lng, newYork.lat]);
+      expect(readTotal(on.container)).toBe(readTotal(off.container));
+    });
+
+    it("densifies the in-progress line and the temporary cursor segment", () => {
+      const { ctx, control } = mountExpanded({ geodesicLines: true });
+      clickAt(ctx, london.lng, london.lat);
+      clickAt(ctx, newYork.lng, newYork.lat);
+      const currentCoords = () => {
+        const f = ctx.data?.features.find(
+          (x: GeoJSON.Feature) => x.properties?.current,
+        );
+        return (f?.geometry as GeoJSON.LineString).coordinates;
+      };
+      const clicked = currentCoords();
+      expect(clicked.length).toBeGreaterThan(2);
+      ctx.fire("mousemove", { lngLat: { lng: -30, lat: 45 } });
+      const preview = currentCoords();
+      expect(preview.slice(0, clicked.length)).toEqual(clicked);
+      expect(preview.length).toBeGreaterThan(clicked.length + 1);
+      expect(preview[preview.length - 1]).toEqual([-30, 45]);
+      expect(control.getState().currentPoints).toHaveLength(2);
+    });
+
+    it("draws an area around a pole as a closed cap with its own outline", () => {
+      const { ctx } = mountExpanded({
+        defaultMode: "area",
+        geodesicLines: true,
+      });
+      for (const lng of [-120, 0, 120]) clickAt(ctx, lng, 80);
+      const check = (current: boolean) => {
+        const features = (ctx.data.features as GeoJSON.Feature[]).filter(
+          (f) => Boolean(f.properties?.current) === current,
+        );
+        expect(features).toHaveLength(2);
+        const [cap, outline] = features;
+        expect(cap.properties?.polarCap).toBe(true);
+        const ring = (cap.geometry as GeoJSON.Polygon).coordinates[0];
+        expect(ring[ring.length - 1]).toEqual(ring[0]);
+        expect(Math.max(...ring.map((c) => c[1]))).toBe(90);
+        expect(outline.properties?.polarCap).toBeUndefined();
+        const line = (outline.geometry as GeoJSON.LineString).coordinates;
+        expect(line[0]).toEqual([-120, 80]);
+        expect(line[line.length - 1]).toEqual([240, 80]);
+        expect(Math.max(...line.map((c) => c[1]))).toBeLessThan(90);
+      };
+      check(true);
+      finish(ctx, 120, 80);
+      check(false);
+      const lineLayer = ctx.map.addLayer.mock.calls
+        .map(([layer]: [{ type: string; filter?: unknown }]) => layer)
+        .find((layer: { type: string }) => layer.type === "line");
+      expect(lineLayer.filter).toEqual(["!=", "polarCap", true]);
+    });
+
+    it("leaves areas and layers untouched when off", () => {
+      const { ctx } = mountExpanded({ defaultMode: "area" });
+      for (const lng of [-120, 0, 120]) clickAt(ctx, lng, 80);
+      finish(ctx, 120, 80);
+      const completed = (ctx.data.features as GeoJSON.Feature[]).filter(
+        (f) => !f.properties?.current,
+      );
+      expect(completed).toEqual([
+        {
+          type: "Feature",
+          properties: { id: expect.any(String), mode: "area" },
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [-120, 80],
+                [0, 80],
+                [120, 80],
+                [-120, 80],
+              ],
+            ],
+          },
+        },
+      ]);
+      for (const [layer] of ctx.map.addLayer.mock.calls) {
+        if (layer.type === "line") expect(layer).not.toHaveProperty("filter");
+      }
+    });
+
+    it("closes polygon rings exactly, including across the antimeridian", () => {
+      const rings: Array<Array<[number, number]>> = [
+        [
+          [0, 0],
+          [10, 0],
+          [10, 10],
+        ],
+        [
+          [170, 0],
+          [-170, 0],
+          [-170, 10],
+          [170, 10],
+        ],
+      ];
+      for (const ring of rings) {
+        const { ctx } = mountExpanded({
+          defaultMode: "area",
+          geodesicLines: true,
+        });
+        for (const [lng, lat] of ring) clickAt(ctx, lng, lat);
+        finish(ctx, ring[0][0], ring[0][1]);
+        const poly = ctx.data?.features.find(
+          (x: GeoJSON.Feature) => x.geometry.type === "Polygon",
+        );
+        const coords = (poly?.geometry as GeoJSON.Polygon).coordinates[0];
+        expect(coords.length).toBeGreaterThan(ring.length + 1);
+        expect(coords[0]).toEqual(coords[coords.length - 1]);
+      }
+    });
+
+    it("keeps events and stored points as the clicked points", () => {
+      const { control, ctx } = mountExpanded({ geodesicLines: true });
+      const ends: Array<{ lng: number; lat: number }[]> = [];
+      const adds: Array<{ lng: number; lat: number }[]> = [];
+      control.on("drawend", (e) => ends.push(e.measurement.points));
+      control.on("measurementadd", (e) => adds.push(e.measurement.points));
+      clickAt(ctx, london.lng, london.lat);
+      clickAt(ctx, newYork.lng, newYork.lat);
+      finish(ctx, newYork.lng, newYork.lat);
+      const clicked = [london, newYork];
+      expect(ends).toEqual([clicked]);
+      expect(adds).toEqual([clicked]);
+      expect(control.getState().measurements[0].points).toEqual(clicked);
+    });
+  });
 });
