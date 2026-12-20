@@ -33,6 +33,11 @@ function cross(a: Vec3, b: Vec3): Vec3 {
   ];
 }
 
+/** Shift a longitude by whole turns to sit within 180 degrees of `ref`. */
+function unwrapLng(lng: number, ref: number): number {
+  return lng + 360 * Math.round((ref - lng) / 360);
+}
+
 /**
  * Densify a lon/lat path so each leg follows the great circle between its
  * endpoints, with no sub-segment longer than `maxSegmentMeters`.
@@ -41,7 +46,9 @@ function cross(a: Vec3, b: Vec3): Vec3 {
  * previous point so the path stays continuous across the antimeridian (output
  * longitudes may fall outside [-180, 180], which MapLibre draws the short
  * way). Rings that merely cross the antimeridian close exactly; rings that
- * wind around a pole are not closed numerically. Duplicate and exactly antipodal pairs are left as straight legs.
+ * wind around a pole end a whole turn away from their start, so pass them
+ * through {@link closePolarRing} before using them as a polygon. Duplicate and
+ * exactly antipodal pairs are left as straight legs.
  */
 export function greatCirclePath(
   coords: [number, number][],
@@ -54,8 +61,6 @@ export function greatCirclePath(
   for (let i = 1; i < coords.length; i++) {
     const prev = out[out.length - 1];
     const [lng, lat] = coords[i];
-    // Shift the target longitude by whole turns to sit within 180 of prev.
-    const endLng = lng + 360 * Math.round((prev[0] - lng) / 360);
     const start = coords[i - 1];
     const a = toVec(start[0], start[1]);
     const b = toVec(lng, lat);
@@ -64,7 +69,7 @@ export function greatCirclePath(
     const omega = Math.atan2(sinO, cosO);
     // Antipodal pairs have no unique great circle; a duplicate has no length.
     if (sinO < 1e-12) {
-      out.push([endLng, lat]);
+      out.push([unwrapLng(lng, prev[0]), lat]);
       continue;
     }
     const n = Math.max(
@@ -87,11 +92,39 @@ export function greatCirclePath(
       const y = c * a[1] + s * u[1];
       const z = c * a[2] + s * u[2];
       const plng = Math.atan2(y, x) * toDeg;
-      const unwrapped = plng + 360 * Math.round((last - plng) / 360);
+      const unwrapped = unwrapLng(plng, last);
       out.push([unwrapped, Math.atan2(z, Math.hypot(x, y)) * toDeg]);
       last = unwrapped;
     }
-    out.push([endLng, lat]);
+    // Unwrap against the last drawn point, not the start of the leg: a leg over
+    // a pole turns 180 degrees, so the start cannot tell which way it went.
+    out.push([unwrapLng(lng, last), lat]);
   }
   return out;
+}
+
+/**
+ * Close a ring from {@link greatCirclePath} that winds around a pole.
+ *
+ * Such a ring ends a whole turn away from where it starts, so it bounds no area
+ * on a lon/lat plane. This extends it along the meridian of its first vertex to
+ * the pole it encloses and back, which gives a closed ring covering the polar
+ * cap. Of the two sides of the ring, the smaller one is covered. A ring that is
+ * already closed is returned as is.
+ */
+export function closePolarRing(ring: [number, number][]): [number, number][] {
+  if (ring.length < 2) return ring;
+  const first = ring[0];
+  const end = ring[ring.length - 1];
+  const turn = end[0] - first[0];
+  if (Math.abs(turn) < 180) return ring;
+  // The integral of sin(lat) over longitude is positive when more than half of
+  // the sphere lies south of the ring, so the north side is the smaller one.
+  let sum = 0;
+  for (let i = 1; i < ring.length; i++) {
+    const midLat = (ring[i - 1][1] + ring[i][1]) / 2;
+    sum += (ring[i][0] - ring[i - 1][0]) * Math.sin(midLat * toRad);
+  }
+  const pole = sum * Math.sign(turn) >= 0 ? 90 : -90;
+  return [...ring, [end[0], pole], [first[0], pole], [first[0], first[1]]];
 }

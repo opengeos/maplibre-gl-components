@@ -1345,7 +1345,8 @@ measure.setCalculator(undefined); // fall back to spherical math using radius
 
 By default a line is drawn straight between the clicked points, which Web
 Mercator shows as a rhumb line. Set `geodesicLines: true` to draw lines and
-polygon outlines as great circles instead (no sub-segment longer than 10 km; the spacing is fixed).
+polygon outlines as great circles instead (no sub-segment longer than 10 km; the
+spacing is fixed).
 This is display only: points, measurements and events are unchanged, and
 circle mode is unaffected.
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { greatCirclePath } from "../src/lib/utils/geodesic";
+import { closePolarRing, greatCirclePath } from "../src/lib/utils/geodesic";
 
 const R = 6371008.8;
 
@@ -70,6 +70,23 @@ describe("greatCirclePath", () => {
     expect(path[path.length - 1][0]).toBeCloseTo(181, 6);
   });
 
+  it("keeps longitudes continuous at the end of a leg over a pole", () => {
+    for (const [from, to] of [
+      [180, 0],
+      [0, 180],
+      [-90, 90],
+      [90, -90],
+    ]) {
+      const path = greatCirclePath([
+        [from, 80],
+        [to, 80],
+      ]);
+      const [before, end] = path.slice(-2);
+      expect(Math.abs(end[0] - before[0])).toBeLessThan(1);
+      expect(end[1]).toBe(80);
+    }
+  });
+
   it("does not produce NaN for duplicates or antipodal pairs", () => {
     const dup = greatCirclePath(
       [
@@ -112,5 +129,35 @@ describe("greatCirclePath", () => {
       10000,
     );
     expect(path).toHaveLength(6);
+  });
+});
+
+describe("closePolarRing", () => {
+  const ringAt = (lat: number, lngs: number[]) =>
+    greatCirclePath(
+      [...lngs, lngs[0]].map((lng): [number, number] => [lng, lat]),
+    );
+
+  it.each([
+    ["north, eastward", 80, [-120, 0, 120], 90],
+    ["north, westward", 80, [120, 0, -120], 90],
+    ["south, eastward", -80, [0, 90, 180, -90], -90],
+    ["south, westward", -80, [-90, 180, 90, 0], -90],
+  ])("closes a ring around a pole (%s)", (_name, lat, lngs, pole) => {
+    const open = ringAt(lat, lngs);
+    expect(Math.abs(open[open.length - 1][0] - open[0][0])).toBe(360);
+    const ring = closePolarRing(open);
+    expect(ring.slice(0, open.length)).toEqual(open);
+    expect(ring.slice(open.length)).toEqual([
+      [open[open.length - 1][0], pole],
+      [open[0][0], pole],
+      open[0],
+    ]);
+  });
+
+  it("returns an already closed ring as is", () => {
+    const ring = ringAt(10, [170, -170, 180]);
+    expect(closePolarRing(ring)).toBe(ring);
+    expect(closePolarRing([])).toEqual([]);
   });
 });

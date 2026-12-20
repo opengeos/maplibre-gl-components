@@ -28,5 +28,6 @@ export {
 
 export {
   greatCirclePath,
+  closePolarRing,
   GREAT_CIRCLE_MAX_SEGMENT_METERS,
 } from "./geodesic";

@@ -4,6 +4,7 @@ import type {
   IControl,
   Map as MapLibreMap,
   MapMouseEvent,
+  FilterSpecification,
   GeoJSONSource,
   Marker,
   ControlPosition,
@@ -21,7 +22,7 @@ import type {
   AreaUnit,
 } from "./types";
 import { generateId } from "../utils/helpers";
-import { greatCirclePath } from "../utils/geodesic";
+import { closePolarRing, greatCirclePath } from "../utils/geodesic";
 
 /**
  * Mean radius of the Earth in meters, the default body the control measures on.
@@ -829,6 +830,10 @@ export class MeasureControl implements IControl {
         id: this._lineLayerId,
         type: "line",
         source: this._sourceId,
+        // A polar cap's outline is a separate feature (see _areaFeatures).
+        ...(this._options.geodesicLines && {
+          filter: ["!=", "polarCap", true] as FilterSpecification,
+        }),
         paint: {
           "line-color": this._options.lineColor,
           "line-width": this._options.lineWidth,
@@ -1288,6 +1293,45 @@ export class MeasureControl implements IControl {
   }
 
   /**
+   * Features that draw an area: one polygon, whose outline the line layer
+   * strokes. A geodesic ring around a pole is the exception. Its polygon needs
+   * extra edges up to the pole that are not part of the measured outline, so it
+   * is marked `polarCap` (fill only) and the outline is a feature of its own.
+   */
+  private _areaFeatures(
+    points: MeasurePoint[],
+    properties: Record<string, unknown>,
+  ): GeoJSON.Feature[] {
+    const outline = this._displayPath(
+      closeRing(points.map((p) => [p.lng, p.lat])),
+    );
+    const ring = this._options.geodesicLines
+      ? closePolarRing(outline)
+      : outline;
+    if (ring === outline) {
+      return [
+        {
+          type: "Feature",
+          properties,
+          geometry: { type: "Polygon", coordinates: [ring] },
+        },
+      ];
+    }
+    return [
+      {
+        type: "Feature",
+        properties: { ...properties, polarCap: true },
+        geometry: { type: "Polygon", coordinates: [ring] },
+      },
+      {
+        type: "Feature",
+        properties,
+        geometry: { type: "LineString", coordinates: outline },
+      },
+    ];
+  }
+
+  /**
    * Update the map geometry (lines/polygons).
    */
   private _updateMapGeometry(tempPoints?: MeasurePoint[]): void {
@@ -1323,17 +1367,9 @@ export class MeasureControl implements IControl {
           geometry: { type: "Polygon", coordinates: [coords] },
         });
       } else {
-        const coords = this._displayPath(
-          closeRing(m.points.map((p) => [p.lng, p.lat])),
+        features.push(
+          ...this._areaFeatures(m.points, { id: m.id, mode: m.mode }),
         );
-        features.push({
-          type: "Feature",
-          properties: { id: m.id, mode: m.mode },
-          geometry: {
-            type: "Polygon",
-            coordinates: [coords],
-          },
-        });
       }
     }
 
@@ -1365,17 +1401,7 @@ export class MeasureControl implements IControl {
           geometry: { type: "Polygon", coordinates: [circle] },
         });
       } else if (drawPoints.length >= 3) {
-        const coords = this._displayPath(
-          closeRing(drawPoints.map((p) => [p.lng, p.lat])),
-        );
-        features.push({
-          type: "Feature",
-          properties: { current: true },
-          geometry: {
-            type: "Polygon",
-            coordinates: [coords],
-          },
-        });
+        features.push(...this._areaFeatures(drawPoints, { current: true }));
       } else {
         // Just a line for < 3 points in area mode
         features.push({

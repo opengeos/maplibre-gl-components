@@ -813,12 +813,82 @@ describe("MeasureControl", () => {
       const { ctx, control } = mountExpanded({ geodesicLines: true });
       clickAt(ctx, london.lng, london.lat);
       clickAt(ctx, newYork.lng, newYork.lat);
-      const current = ctx.data?.features.find((x) => x.properties?.current);
-      expect(
-        (current?.geometry as GeoJSON.LineString).coordinates.length,
-      ).toBeGreaterThan(2);
+      const currentCoords = () => {
+        const f = ctx.data?.features.find(
+          (x: GeoJSON.Feature) => x.properties?.current,
+        );
+        return (f?.geometry as GeoJSON.LineString).coordinates;
+      };
+      const clicked = currentCoords();
+      expect(clicked.length).toBeGreaterThan(2);
+      ctx.fire("mousemove", { lngLat: { lng: -30, lat: 45 } });
+      const preview = currentCoords();
+      expect(preview.slice(0, clicked.length)).toEqual(clicked);
+      expect(preview.length).toBeGreaterThan(clicked.length + 1);
+      expect(preview[preview.length - 1]).toEqual([-30, 45]);
       expect(control.getState().currentPoints).toHaveLength(2);
     });
+
+    it("draws an area around a pole as a closed cap with its own outline", () => {
+      const { ctx } = mountExpanded({
+        defaultMode: "area",
+        geodesicLines: true,
+      });
+      for (const lng of [-120, 0, 120]) clickAt(ctx, lng, 80);
+      const check = (current: boolean) => {
+        const features = (ctx.data.features as GeoJSON.Feature[]).filter(
+          (f) => Boolean(f.properties?.current) === current,
+        );
+        expect(features).toHaveLength(2);
+        const [cap, outline] = features;
+        expect(cap.properties?.polarCap).toBe(true);
+        const ring = (cap.geometry as GeoJSON.Polygon).coordinates[0];
+        expect(ring[ring.length - 1]).toEqual(ring[0]);
+        expect(Math.max(...ring.map((c) => c[1]))).toBe(90);
+        expect(outline.properties?.polarCap).toBeUndefined();
+        const line = (outline.geometry as GeoJSON.LineString).coordinates;
+        expect(line[0]).toEqual([-120, 80]);
+        expect(line[line.length - 1]).toEqual([240, 80]);
+        expect(Math.max(...line.map((c) => c[1]))).toBeLessThan(90);
+      };
+      check(true);
+      finish(ctx, 120, 80);
+      check(false);
+      const lineLayer = ctx.map.addLayer.mock.calls
+        .map(([layer]: [{ type: string; filter?: unknown }]) => layer)
+        .find((layer: { type: string }) => layer.type === "line");
+      expect(lineLayer.filter).toEqual(["!=", "polarCap", true]);
+    });
+
+    it("leaves areas and layers untouched when off", () => {
+      const { ctx } = mountExpanded({ defaultMode: "area" });
+      for (const lng of [-120, 0, 120]) clickAt(ctx, lng, 80);
+      finish(ctx, 120, 80);
+      const completed = (ctx.data.features as GeoJSON.Feature[]).filter(
+        (f) => !f.properties?.current,
+      );
+      expect(completed).toEqual([
+        {
+          type: "Feature",
+          properties: { id: expect.any(String), mode: "area" },
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [-120, 80],
+                [0, 80],
+                [120, 80],
+                [-120, 80],
+              ],
+            ],
+          },
+        },
+      ]);
+      for (const [layer] of ctx.map.addLayer.mock.calls) {
+        if (layer.type === "line") expect(layer).not.toHaveProperty("filter");
+      }
+    });
+
     it("closes polygon rings exactly, including across the antimeridian", () => {
       const rings: Array<Array<[number, number]>> = [
         [
