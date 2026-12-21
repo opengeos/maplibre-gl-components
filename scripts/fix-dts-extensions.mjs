@@ -10,8 +10,30 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
-const SPECIFIER = /(\b(?:from|import)\s*\(?\s*)(['"])(\.{1,2}(?:\/[^'"]*)?)\2/g;
+// Collects the string literals TypeScript treats as module specifiers, in
+// source order. Reading the syntax tree rather than matching text leaves
+// import-like content in comments and string literals alone.
+function moduleSpecifiers(file, source) {
+  const found = [];
+  const visit = (node) => {
+    let spec;
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      spec = node.moduleSpecifier;
+    } else if (ts.isImportTypeNode(node)) {
+      spec = node.argument.literal;
+    } else if (ts.isExternalModuleReference(node)) {
+      spec = node.expression;
+    } else if (ts.isModuleDeclaration(node)) {
+      spec = node.name;
+    }
+    if (spec && ts.isStringLiteral(spec)) found.push(spec);
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true));
+  return found;
+}
 
 export function fixSpecifier(file, spec) {
   if (/\.(?:js|mjs|cjs|json|css)$/.test(spec)) return spec;
@@ -33,14 +55,22 @@ export function fixDeclarations(dir) {
       if (statSync(path).isDirectory()) walk(path);
       else if (name.endsWith(".d.ts")) {
         const source = readFileSync(path, "utf8");
-        const next = source.replace(SPECIFIER, (match, head, quote, spec) => {
+        let next = source;
+        // Last first, so earlier positions stay valid while splicing.
+        for (const node of moduleSpecifiers(path, source).reverse()) {
+          const spec = node.text;
+          if (!/^\.{1,2}(?:\/|$)/.test(spec)) continue;
           const fixed = fixSpecifier(path, spec);
           if (fixed === null) {
             unresolved++;
-            return match;
+            continue;
           }
-          return fixed === spec ? match : `${head}${quote}${fixed}${quote}`;
-        });
+          // Replace only the text between the quotes.
+          next =
+            next.slice(0, node.getStart() + 1) +
+            fixed +
+            next.slice(node.getEnd() - 1);
+        }
         if (next !== source) {
           writeFileSync(path, next);
           changed++;

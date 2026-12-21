@@ -45,6 +45,7 @@ describe("fix-dts-extensions", () => {
       'import "./x";',
       "export declare const v: typeof import('./x');",
       "export type D = import('./dir/').D;",
+      "declare module './a' {}",
       "import {",
       "  one,",
       "  two,",
@@ -68,6 +69,7 @@ describe("fix-dts-extensions", () => {
         'import "./x.js";',
         "export declare const v: typeof import('./x.js');",
         "export type D = import('./dir/index.js').D;",
+        "declare module './a.js' {}",
         "import {",
         "  one,",
         "  two,",
@@ -94,6 +96,27 @@ describe("fix-dts-extensions", () => {
     const result = fixDeclarations(dir);
     expect(readFileSync(join(dir, "index.d.ts"), "utf8")).toBe(input);
     expect(result).toEqual({ changed: 0, unresolved: 0 });
+  });
+
+  it("ignores import-like text in comments and string literals", async () => {
+    const { fixDeclarations } = await import(/* @vite-ignore */ scriptUrl);
+    const input = [
+      "/**",
+      " * @example",
+      " * import { y } from './a';",
+      " * import { z } from './missing';",
+      " */",
+      "export declare const s: \"import('./a')\";",
+      "// export * from './b';",
+      "export * from './b';",
+      "",
+    ].join("\n");
+    write("index.d.ts", input);
+    const result = fixDeclarations(dir);
+    expect(readFileSync(join(dir, "index.d.ts"), "utf8")).toBe(
+      input.replace("\nexport * from './b'", "\nexport * from './b.js'"),
+    );
+    expect(result).toEqual({ changed: 1, unresolved: 0 });
   });
 
   it("warns about and counts unresolved relative specifiers", async () => {
