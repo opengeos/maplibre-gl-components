@@ -1271,12 +1271,12 @@ export class CogLayerControl implements IControl {
           throw err;
         }
 
-        const { parseCOGTileMatrixSet, texture } = (await import(
+        const { parseCOGTileMatrixSet, inferTextureFormat } = (await import(
           "@developmentseed/deck.gl-geotiff"
         )) as any;
         if (
           typeof parseCOGTileMatrixSet !== "function" ||
-          typeof texture?.inferTextureFormat !== "function"
+          typeof inferTextureFormat !== "function"
         ) {
           throw err;
         }
@@ -1404,7 +1404,7 @@ export class CogLayerControl implements IControl {
             numSamples = 4;
           }
 
-          const textureFormat = texture.inferTextureFormat(
+          const textureFormat = inferTextureFormat(
             numSamples,
             BitsPerSample,
             SampleFormat,
@@ -1553,7 +1553,10 @@ export class CogLayerControl implements IControl {
       return { geotiff };
     }
 
-    const { texture } = (await import("@developmentseed/deck.gl-geotiff")) as any;
+    // deck.gl-geotiff 0.8 replaced the `texture` namespace with named exports.
+    const { inferTextureFormat } = await import(
+      "@developmentseed/deck.gl-geotiff"
+    );
     const { CreateTexture, FilterNoDataVal, MaskTexture, Colormap } =
       await import("@developmentseed/deck.gl-raster/gpu-modules");
     const colormap = this._state.colormap;
@@ -1607,7 +1610,7 @@ export class CogLayerControl implements IControl {
         sampleFormat = [3, 3, 3, 3];
       }
 
-      const textureFormat = texture.inferTextureFormat(
+      const textureFormat = inferTextureFormat(
         samplesPerPixel,
         bitsPerSample,
         sampleFormat,
