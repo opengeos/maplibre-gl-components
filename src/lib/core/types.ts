@@ -3077,6 +3077,17 @@ export interface MeasureControlOptions {
    * using `radius`.
    */
   calculator?: MeasureGeometryCalculator;
+  /**
+   * Draw lines (and polygon outlines) as great-circle paths instead of
+   * straight lines between the clicked points. Default: false.
+   *
+   * In Web Mercator a straight segment is a rhumb line, which does not match a
+   * geodesic distance. When true, every displayed segment is densified along
+   * the great circle with no sub-segment longer than 10 km. This changes only
+   * the geometry drawn on the map: stored points, measurements, events and
+   * emitted geometry stay as the clicked points. Circle mode is unaffected.
+   */
+  geodesicLines?: boolean;
 }
 
 /**
